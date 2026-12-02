@@ -1,0 +1,46 @@
+# IAB+DRP: C2f-IAB backbone + DRP neck, original RepC3 (e=0.5, hidden width 128). Paper: Tables 3, 5
+# Code names: C2f_IRA = C2f-IAB stage (IAB unit), SPDConv + CSPOmniKernel = DRP neck, RepC3 [256, 1.0] = WRC3.
+
+nc: 10  # VisDrone
+scales:
+  # [depth, width, max_channels]
+  l: [1.00, 1.00, 1024]
+
+backbone:
+  # [from, repeats, module, args]
+  - [-1, 1, Conv, [64, 3, 2]]                           # 0  P1/2
+  - [-1, 1, Conv, [128, 3, 2]]                          # 1  P2/4
+  - [-1, 1, C2f_IRA, [128]]                             # 2  P2/4  IAB stage
+  - [-1, 1, Conv, [256, 3, 2]]                          # 3  P3/8
+  - [-1, 1, C2f_IRA, [256]]                             # 4  P3/8  IAB stage
+  - [-1, 1, Conv, [384, 3, 2]]                          # 5  P4/16
+  - [-1, 1, C2f_IRA, [384]]                             # 6  P4/16 IAB stage
+  - [-1, 1, Conv, [384, 3, 2]]                          # 7  P5/32
+  - [-1, 3, C2f_IRA, [384]]                             # 8  P5/32 IAB stage
+
+head:
+  - [-1, 1, Conv, [256, 1, 1, None, 1, 1, False]]       # 9  input projection of P5
+  - [-1, 1, AIFI, [1024, 8]]                            # 10  AIFI
+  - [-1, 1, Conv, [256, 1, 1]]                          # 11  T5
+
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]          # 12  upsample
+  - [6, 1, Conv, [256, 1, 1, None, 1, 1, False]]        # 13  input projection of P4
+  - [[-2, -1], 1, Concat, [1]]                          # 14  concat
+  - [-1, 3, RepC3, [256, 0.5]]                          # 15  D1  RepC3 fusion unit
+  - [-1, 1, Conv, [128, 1, 1]]                          # 16  T4 (128 channels)
+
+  - [-1, 1, nn.Upsample, [None, 2, 'nearest']]          # 17  upsample
+  - [2, 1, SPDConv, [128]]                              # 18  DRP: space-to-depth injection of P2 (stride 4 -> 8)
+  - [[-1, -2, 4], 1, Concat, [1]]                       # 19  DRP: concat [S(P2), Up(T4), P3] = 512 ch
+  - [-1, 1, CSPOmniKernel, []]                          # 20  DRP: CSPOmniKernel context block
+  - [-1, 3, RepC3, [256, 0.5]]                          # 21  D2  RepC3 fusion unit (stride 8)
+
+  - [-1, 1, Conv, [256, 3, 2]]                          # 22  downsample
+  - [[-1, 16], 1, Concat, [1]]                          # 23  concat
+  - [-1, 3, RepC3, [256, 0.5]]                          # 24  D3  RepC3 fusion unit
+
+  - [-1, 1, Conv, [256, 3, 2]]                          # 25  downsample
+  - [[-1, 11], 1, Concat, [1]]                          # 26  concat
+  - [-1, 3, RepC3, [256, 0.5]]                          # 27  D4  RepC3 fusion unit
+
+  - [[21, 24, 27], 1, RTDETRDecoder, [nc, 256, 300, 4, 8, 3]]# 28  RT-DETR decoder (P3, P4, P5)
